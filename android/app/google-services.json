@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "638672909225",
+    "project_id": "sportbooking-nhat-48216",
+    "storage_bucket": "sportbooking-nhat-48216.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:638672909225:android:fb67f022b789f8651d0ab8",
+        "android_client_info": {
+          "package_name": "com.example.sport_booking"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDnFSE-ZO37yNZdl43OsB8Efpez8TDwWIw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
