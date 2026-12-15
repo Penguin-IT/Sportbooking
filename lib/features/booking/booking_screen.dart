@@ -19,7 +19,7 @@ class _BookingScreenState extends State<BookingScreen> {
   late DateTime day;
   late int court, duration;
   int? selected;
-  Set<String> services = {};
+  final serviceQty = <String, int>{};
   late Future<List<String>> occupied;
   bool saving = false;
   bool get moving => widget.original != null;
@@ -31,7 +31,7 @@ class _BookingScreenState extends State<BookingScreen> {
     day = DateUtils.dateOnly(old?.date ?? DateTime.now());
     court = old?.court ?? 1;
     duration = old?.durationHours ?? 1;
-    services = old?.services.keys.toSet() ?? {};
+    serviceQty.clear();
     _refresh();
     BookingStore.changes.addListener(_changed);
   }
@@ -86,7 +86,11 @@ class _BookingScreenState extends State<BookingScreen> {
             selectedTime: hourText(hour),
             durationHours: duration,
             court: court,
-            services: {for (final name in services) name: extras[name]!},
+            services: {
+  for (final e in serviceQty.entries)
+    if (e.value > 0)
+      (e.value == 1 ? e.key : '${e.key} x${e.value}'): extras[e.key]! * e.value,
+},
           ),
         ),
       );
@@ -119,7 +123,10 @@ class _BookingScreenState extends State<BookingScreen> {
     final total =
         old?.totalPrice ??
         widget.venue.pricePerHour * duration +
-            services.fold<int>(0, (sum, name) => sum + extras[name]!);
+            serviceQty.entries.fold<int>(
+  0,
+  (sum, e) => sum + extras[e.key]! * e.value,
+);
     return Scaffold(
       appBar: AppBar(title: Text(moving ? 'Đổi lịch' : 'Đặt sân')),
       body: ListView(
@@ -276,23 +283,54 @@ class _BookingScreenState extends State<BookingScreen> {
             },
           ),
           const Divider(),
-          const Text('Dịch vụ đi kèm · tính một lần cho mỗi đơn'),
+          const Text('Dịch vụ đi kèm'),
           if (moving)
-            Text(services.isEmpty ? 'Không có dịch vụ' : services.join(', '))
+            Text(
+              widget.original!.services.isEmpty
+                  ? 'Không có dịch vụ'
+                  : widget.original!.services.keys.join(', '),
+            )
           else
             for (final entry in extras.entries)
-              CheckboxListTile(
+              ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(entry.key),
                 subtitle: Text(dong(entry.value)),
-                value: services.contains(entry.key),
-                onChanged: (v) => setState(() {
-                  if (v == true) {
-                    services.add(entry.key);
-                  } else {
-                    services.remove(entry.key);
-                  }
-                }),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      onPressed: (serviceQty[entry.key] ?? 0) > 0
+                          ? () => setState(() {
+                                final next = (serviceQty[entry.key] ?? 0) - 1;
+                                if (next <= 0) {
+                                  serviceQty.remove(entry.key);
+                                } else {
+                                  serviceQty[entry.key] = next;
+                                }
+                              })
+                          : null,
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                    SizedBox(
+                      width: 24,
+                      child: Text(
+                        '${serviceQty[entry.key] ?? 0}',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: (serviceQty[entry.key] ?? 0) < 20
+                          ? () => setState(() {
+                                serviceQty[entry.key] =
+                                    (serviceQty[entry.key] ?? 0) + 1;
+                              })
+                          : null,
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
+                  ],
+                ),
               ),
           const Divider(),
           Text(

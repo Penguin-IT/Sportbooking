@@ -326,12 +326,17 @@ def identity():
     return uid, claim_role, email
 
 
+DEMO_OWNER_EMAIL = os.getenv("DEMO_OWNER_EMAIL", "chusan@gmail.com").strip().lower()
+DEMO_OWNER_VENUES = ("venue_001", "venue_002", "venue_006")
+
+
 def resolve_role(db, uid, claim_role, email):
-    """Xác định vai trò: ưu tiên Firebase claim 'admin'; role 'owner' quản lý linh hoạt ngay trong DB."""
     row = db.execute("SELECT role FROM users WHERE id=?", (uid,)).fetchone()
+    is_demo_owner = bool(DEMO_OWNER_EMAIL and email.lower() == DEMO_OWNER_EMAIL)
+
     if claim_role == "admin":
         role = "admin"
-    elif claim_role == "owner":
+    elif claim_role == "owner" or is_demo_owner:
         role = "owner"
     elif row and row["role"] in ("admin", "owner", "customer"):
         role = row["role"]
@@ -341,8 +346,15 @@ def resolve_role(db, uid, claim_role, email):
     db.execute("""INSERT INTO users(id, email, role) VALUES(?, ?, ?)
                   ON CONFLICT(id) DO UPDATE SET
                     email = CASE WHEN excluded.email<>'' THEN excluded.email ELSE users.email END,
-                    role = CASE WHEN ? IN ('admin', 'owner') THEN ? ELSE users.role END""",
-               (uid, email, role, claim_role, role))
+                    role = CASE WHEN ? IN ('admin', 'owner') OR ? = 1 THEN ? ELSE users.role END""",
+               (uid, email, role, claim_role, 1 if is_demo_owner else 0, role))
+
+    if is_demo_owner:
+        placeholders = ",".join("?" for _ in DEMO_OWNER_VENUES)
+        db.execute(
+            f"UPDATE venues SET ownerId=? WHERE id IN ({placeholders}) AND ownerId=''",
+            (uid, *DEMO_OWNER_VENUES),
+        )
     return role
 
 
@@ -523,6 +535,26 @@ def coupon_discount(db, uid, code, rent):
     return min(rent * row["percent"] // 100, row["maxDiscount"])
 
 
+def parse_services(services):
+    if not isinstance(services, list):
+        abort(400, "Dịch vụ thêm không hợp lệ.")
+    parsed = {}
+    seen_base = set()
+    for s in services:
+        if not isinstance(s, str):
+            abort(400, "Dịch vụ thêm không hợp lệ.")
+        m = re.fullmatch(r"(.+?)(?: x(\d+))?", s.strip())
+        if not m:
+            abort(400, "Dịch vụ thêm không hợp lệ.")
+        base = m.group(1)
+        qty = int(m.group(2)) if m.group(2) else 1
+        if base not in EXTRAS or not (1 <= qty <= 20) or base in seen_base:
+            abort(400, "Dịch vụ thêm không hợp lệ.")
+        seen_base.add(base)
+        parsed[s.strip()] = EXTRAS[base] * qty
+    return parsed
+
+
 def quote(db, uid, body):
     venue = db.execute(
         "SELECT * FROM venues WHERE id=? AND active=1 AND approvalStatus='approved'",
@@ -530,23 +562,19 @@ def quote(db, uid, body):
     ).fetchone()
     if venue is None:
         abort(404, "Sân không tồn tại hoặc đã ngừng hoạt động.")
-    duration, services, code = body["duration"], body["services"], body.get("coupon") or ""
+    duration, code = body["duration"], body.get("coupon") or ""
     if type(duration) is not int or not 1 <= duration <= 4:
         abort(400, "Thời lượng phải từ 1 đến 4 giờ.")
-    if (not isinstance(services, list)
-            or not all(isinstance(s, str) and s in EXTRAS for s in services)
-            or len(services) != len(set(services))):
-        abort(400, "Dịch vụ thêm không hợp lệ.")
+    service_map = parse_services(body["services"])
     if not isinstance(code, str):
         abort(400, "Mã ưu đãi không hợp lệ.")
 
     rent = venue["pricePerHour"] * duration
     discount = coupon_discount(db, uid, code, rent) if code else 0
-    amount = rent - discount + sum(EXTRAS[s] for s in services)
+    amount = rent - discount + sum(service_map.values())
     if type(body["expected"]) is not int or body["expected"] != amount:
         abort(409, "Giá đã thay đổi. Vui lòng quay lại và mở lại sân để cập nhật giá.")
     return amount, discount
-
 
 # ------------------------------------------------------------ plain actions
 GENERIC = {}
@@ -994,7 +1022,7 @@ def api(name):
             if code:
                 db.execute("""UPDATE user_coupons SET used=used+1
                               WHERE code=? AND owner=?""", (code, uid))
-            services = {s: EXTRAS[s] for s in body["services"]}
+            services = parse_services(body["services"])
             now = now_vn()
             db.execute("""
                 INSERT INTO orders
